@@ -72,7 +72,7 @@ class ProductSearchPanel extends StatelessWidget {
                   top: 0,
                   left: 0,
                   right: 0,
-                  bottom: -10,
+                  bottom: -15,
                   child: Container(
                     decoration: BoxDecoration(
                       color: themeProvider.surface,
