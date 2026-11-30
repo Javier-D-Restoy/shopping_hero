@@ -88,7 +88,7 @@ class _ProductBubbleState extends State<ProductBubble> {
             height: 100,
             decoration: BoxDecoration(
               color: widget.productAdd == ProductAdd.active
-                  ? Colors.orange
+                  ? const Color.fromARGB(255, 255, 169, 41) // Colors.orange
                   : widget.productAdd == ProductAdd.frequent
                   ? Colors.green
                   : Colors.grey,

@@ -1,13 +1,16 @@
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart' show Colors;
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:provider/provider.dart';
 import 'package:shopping_hero/core/models/product_model.dart';
 import 'package:shopping_hero/core/providers/shopping_provider.dart';
 import 'package:shopping_hero/core/providers/theme_provider.dart';
 import 'package:shopping_hero/core/services/user_repository.dart';
+import 'package:shopping_hero/features/products/presentation/widgets/product_bubble.dart';
+import 'package:shopping_hero/features/shopping_lists/presentation/screens/list_main_page.dart';
 
 class _FakeFirestore extends Fake implements FirebaseFirestore {}
 
@@ -16,6 +19,21 @@ class FakeUserRepository extends UserRepository {
 
   final List<String> emails = [];
   bool failSharedDelete = false;
+  Map<String, Map<String, List<Product>>>? savedLists;
+
+  @override
+  Future<void> saveShoppingLists({
+    required String uid,
+    required Map<String, Map<String, List<Product>>> shoppingLists,
+    Map<String, List<String>>? listCategories,
+    Map<String, DateTime>? listUpdatedAt,
+    Map<String, String>? listIds,
+    Map<String, String>? canonicalListNames,
+    Map<String, DateTime>? listCreatedAt,
+    Map<String, DateTime>? deletedLists,
+  }) async {
+    savedLists = shoppingLists;
+  }
 
   @override
   Future<String> shareShoppingList({
@@ -128,6 +146,274 @@ void main() {
     final tempDir = Directory.systemTemp.createTempSync('hive_test');
     Hive.init(tempDir.path);
   });
+  testWidgets('product search filters and moves products', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final shopping = ShoppingProvider(userRepository: FakeUserRepository());
+    shopping.createList(name: 'Compra');
+    shopping.shoppingLists['Compra']!['active']!.addAll([
+      Product(id: 'chocolate', name: 'Chocolate', lastAdded: DateTime(2024)),
+      Product(id: 'leche', name: 'Leche', lastAdded: DateTime(2024)),
+      for (var index = 0; index < 12; index++) Product(id: 'z$index', name: 'Z$index', lastAdded: DateTime(2024)),
+    ]);
+    shopping.shoppingLists['Compra']!['frequent']!.add(Product(id: 'carne', name: 'Carne', lastAdded: DateTime(2024)));
+    final theme = ThemeProvider();
+    final focus = FocusNode();
+    final controller = TextEditingController();
+    Product? edited;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ThemeProvider>.value(
+        value: theme,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Column(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                ProductSearchPanel(
+                  listName: 'Compra',
+                  focusNode: focus,
+                  controller: controller,
+                  shoppingProvider: shopping,
+                  themeProvider: theme,
+                  onEdit: (product) => edited = product,
+                ),
+                TextFormField(focusNode: focus, controller: controller),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(ProductBubble), findsNothing);
+    await tester.tap(find.byType(TextFormField));
+    await tester.pump();
+    expect(find.byType(ProductBubble), findsNothing);
+    await tester.enterText(find.byType(TextFormField), ' C ');
+    await tester.pump();
+    expect(find.byType(ProductBubble), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('search-leche-active')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('search-carne-frequent')));
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    expect(find.byKey(const ValueKey('search-carne-active')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('search-chocolate-active')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('search-chocolate-frequent')), findsOneWidget);
+    await tester.longPress(find.byKey(const ValueKey('search-carne-active')));
+    await tester.pump();
+    expect(edited?.id, 'carne');
+    await tester.enterText(find.byType(TextFormField), 'xyz');
+    await tester.pump();
+    expect(find.text('Sin resultados'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), 'z');
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('search-z11-active')),
+      120,
+      scrollable: find.descendant(of: find.byType(ProductSearchPanel), matching: find.byType(Scrollable)),
+    );
+    expect(find.byKey(const ValueKey('search-z11-active')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.enterText(find.byType(TextFormField), '');
+    await tester.pump();
+    expect(find.byType(ProductBubble), findsNothing);
+
+    expect(shopping.activeProductsForList('Compra').map((product) => product.id), contains('carne'));
+    expect(shopping.frequentProductsForList('Compra').map((product) => product.id), contains('chocolate'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    focus.dispose();
+    controller.dispose();
+    theme.dispose();
+    shopping.dispose();
+  });
+
+  testWidgets('search focus blocks and dims the list until an outside tap', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    final shopping = ShoppingProvider(userRepository: FakeUserRepository());
+    shopping.createList(name: 'Compra');
+    shopping.shoppingLists['Compra']!['active']!.add(Product(id: 'pan', name: 'Pan', lastAdded: DateTime(2024)));
+    final theme = ThemeProvider();
+    final focus = FocusNode();
+    final controller = TextEditingController();
+    var edits = 0;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ThemeProvider>.value(
+        value: theme,
+        child: MaterialApp(
+          home: Scaffold(
+            extendBody: true,
+            resizeToAvoidBottomInset: false,
+            body: Stack(
+              children: [
+                const Positioned.fill(
+                  child: ColoredBox(key: ValueKey('list-background'), color: Colors.blue),
+                ),
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 40),
+                    child: SizedBox(
+                      width: 110,
+                      height: 110,
+                      child: ProductBubble(
+                        key: const ValueKey('list-pan'),
+                        label: 'Pan',
+                        amount: 1,
+                        productAdd: ProductAdd.active,
+                        onTap: () => shopping.moveActiveProductToFrequent('Compra', 'pan'),
+                        onLongPress: () => edits++,
+                      ),
+                    ),
+                  ),
+                ),
+                ProductSearchDismissBarrier(focusNode: focus),
+              ],
+            ),
+            bottomNavigationBar: Builder(
+              builder: (context) => Padding(
+                padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ProductSearchPanel(
+                      listName: 'Compra',
+                      focusNode: focus,
+                      controller: controller,
+                      shoppingProvider: shopping,
+                      themeProvider: theme,
+                      onEdit: (_) {},
+                    ),
+                    Container(
+                      key: const ValueKey('entry-form'),
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
+                      ),
+                      child: TextFormField(
+                        focusNode: focus,
+                        controller: controller,
+                        onTapOutside: (_) => focus.unfocus(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final form = find.byKey(const ValueKey('entry-form'));
+    final background = find.byKey(const ValueKey('list-background'));
+    final inactiveCorner = tester.getTopLeft(form) + const Offset(2, 2);
+    expect(tester.getRect(background).contains(inactiveCorner), isTrue);
+
+    await tester.tap(find.byType(TextFormField));
+    await tester.pump();
+    final listBarrier = find.descendant(
+      of: find.byType(ProductSearchDismissBarrier),
+      matching: find.byType(ModalBarrier),
+    );
+    expect(listBarrier, findsOneWidget);
+    expect(tester.widget<ModalBarrier>(listBarrier).color!.a, greaterThan(0));
+    final panel = find.byType(ProductSearchPanel);
+    final panelContainer = tester.widget<Container>(find.descendant(of: panel, matching: find.byType(Container)).first);
+    expect((panelContainer.decoration! as BoxDecoration).border!.top.width, greaterThan(0));
+    final panelRect = tester.getRect(find.descendant(of: panel, matching: find.byType(Container)).first);
+    final formRect = tester.getRect(form);
+    expect(panelRect.bottom, formRect.top + 10);
+    expect(panelRect.contains(formRect.topLeft + const Offset(2, 2)), isTrue);
+    final corner = panelRect.topLeft + const Offset(2, 2);
+    expect(tester.getRect(listBarrier).contains(corner), isTrue);
+    await tester.tapAt(corner);
+    await tester.pump();
+    expect(focus.hasFocus, isFalse);
+
+    await tester.tap(find.byType(TextFormField));
+    await tester.pump();
+
+    await tester.tapAt(tester.getCenter(find.byKey(const ValueKey('list-pan'))));
+    await tester.pump();
+    expect(focus.hasFocus, isFalse);
+    expect(listBarrier, findsNothing);
+    expect(shopping.activeProductsForList('Compra').single.id, 'pan');
+    expect(shopping.frequentProductsForList('Compra'), isEmpty);
+
+    await tester.tap(find.byType(TextFormField));
+    await tester.pump();
+    await tester.longPressAt(tester.getCenter(find.byKey(const ValueKey('list-pan'))));
+    await tester.pump();
+    expect(edits, 0);
+    expect(shopping.activeProductsForList('Compra').single.id, 'pan');
+    await tester.tap(find.byKey(const ValueKey('list-pan')));
+    await tester.pump();
+    expect(shopping.frequentProductsForList('Compra').single.id, 'pan');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    focus.dispose();
+    controller.dispose();
+    theme.dispose();
+    shopping.dispose();
+  });
+
+  test('product moves persist in Hive', () async {
+    final box = Hive.isBoxOpen('shopping_lists_guest')
+        ? Hive.box('shopping_lists_guest')
+        : await Hive.openBox('shopping_lists_guest');
+    await box.clear();
+    final shopping = ShoppingProvider(userRepository: FakeUserRepository());
+    await shopping.init();
+    shopping.createList(name: 'Compra');
+    shopping.shoppingLists['Compra']!['active']!.add(
+      Product(id: 'chocolate', name: 'Chocolate', lastAdded: DateTime(2024)),
+    );
+    shopping.shoppingLists['Compra']!['frequent']!.add(Product(id: 'carne', name: 'Carne', lastAdded: DateTime(2024)));
+    shopping.moveActiveProductToFrequent('Compra', 'chocolate');
+    shopping.moveFrequentProductToActive('Compra', 'carne');
+    await shopping.saveToStorage(mergeCloud: false);
+    final stored = box.get('shopping_lists') as Map;
+    final storedList = stored['Compra'] as Map;
+    expect((storedList['active'] as List).map((product) => product['id']), contains('carne'));
+    expect((storedList['frequent'] as List).map((product) => product['id']), contains('chocolate'));
+    shopping.dispose();
+    await box.clear();
+  });
+
+  test('product moves are included in the Firestore save', () async {
+    final box = Hive.isBoxOpen('shopping_lists_online_cache')
+        ? Hive.box('shopping_lists_online_cache')
+        : await Hive.openBox('shopping_lists_online_cache');
+    await box.clear();
+    final repository = FakeUserRepository();
+    final shopping = ShoppingProvider(userRepository: repository);
+    await shopping.init(isOffline: false);
+    await shopping.setCurrentUser('user', isOffline: false);
+    shopping.createList(name: 'Compra');
+    shopping.shoppingLists['Compra']!['active']!.add(
+      Product(id: 'chocolate', name: 'Chocolate', lastAdded: DateTime(2024)),
+    );
+    shopping.shoppingLists['Compra']!['frequent']!.add(Product(id: 'carne', name: 'Carne', lastAdded: DateTime(2024)));
+    shopping.moveActiveProductToFrequent('Compra', 'chocolate');
+    shopping.moveFrequentProductToActive('Compra', 'carne');
+    await shopping.saveToStorage(mergeCloud: false);
+
+    expect(repository.savedLists!['Compra']!['active']!.map((product) => product.id), contains('carne'));
+    expect(repository.savedLists!['Compra']!['frequent']!.map((product) => product.id), contains('chocolate'));
+    expect(shopping.syncStatus, ShoppingSyncStatus.synced);
+    await shopping.clearCurrentUser();
+    shopping.dispose();
+    await box.clear();
+  });
+
   test('renaming a list preserves its original position', () {
     final provider = ShoppingProvider(userRepository: FakeUserRepository());
     provider.createList(name: 'Mercadona');
