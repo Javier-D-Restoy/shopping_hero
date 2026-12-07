@@ -112,9 +112,13 @@ class _ListManagerState extends State<ListManager> {
                         if (wasLoggedIn) {
                           await shopping.saveToStorage();
                           if (shopping.syncStatus != ShoppingSyncStatus.synced) {
+                            final errorCode = shopping.syncErrorCode;
                             messenger?.showSnackBar(
-                              const SnackBar(
-                                content: Text('No se pudieron sincronizar tus listas. Sigues dentro de tu cuenta.'),
+                              SnackBar(
+                                content: Text(
+                                  'No se pudieron sincronizar tus listas. Sigues dentro de tu cuenta.'
+                                  '${errorCode == null ? '' : ' Error: $errorCode.'}',
+                                ),
                               ),
                             );
                             return;

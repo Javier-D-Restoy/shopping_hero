@@ -45,6 +45,7 @@ class ShoppingProvider extends ChangeNotifier {
   int _persistenceRevision = 0;
 
   ShoppingSyncStatus _syncStatus = ShoppingSyncStatus.offline;
+  String? _syncErrorCode;
   DateTime? _lastSyncedAt;
 
   final Map<String, Map<String, List<Product>>> _shoppingLists = {};
@@ -68,6 +69,7 @@ class ShoppingProvider extends ChangeNotifier {
 
   bool get isOfflineMode => _isOfflineMode;
   ShoppingSyncStatus get syncStatus => _syncStatus;
+  String? get syncErrorCode => _syncErrorCode;
   DateTime? get lastSyncedAt => _lastSyncedAt;
   bool isSharedList(String listName) => _sharedListIds.containsKey(listName);
   bool hasAcceptedCollaborators(String listName) {
@@ -293,8 +295,9 @@ class ShoppingProvider extends ChangeNotifier {
     }
   }
 
-  void _setSyncStatus(ShoppingSyncStatus status, {DateTime? syncedAt}) {
+  void _setSyncStatus(ShoppingSyncStatus status, {DateTime? syncedAt, String? errorCode}) {
     _syncStatus = status;
+    _syncErrorCode = status == ShoppingSyncStatus.error ? errorCode : null;
     if (syncedAt != null) {
       _lastSyncedAt = syncedAt;
     }
@@ -496,6 +499,7 @@ class ShoppingProvider extends ChangeNotifier {
     final storedCanonicalListNames = _box!.get('canonical_list_names');
     final storedListOrder = _box!.get('list_order');
     final storedListCreatedAt = _box!.get('list_created_at');
+    final storedListUpdatedAt = _box!.get('list_updated_at');
     _hasManualListOrder = _box!.get('has_manual_list_order', defaultValue: false) as bool;
     final storedDeletedSharedProducts = _box!.get('deleted_shared_products');
     final storedListCategories = _box!.get('list_categories');
@@ -583,6 +587,14 @@ class ShoppingProvider extends ChangeNotifier {
       for (final entry in storedListCreatedAt.entries) {
         if (entry.key is String && entry.value is int) {
           _listCreatedAt[entry.key as String] = DateTime.fromMillisecondsSinceEpoch(entry.value as int);
+        }
+      }
+    }
+
+    if (storedListUpdatedAt is Map) {
+      for (final entry in storedListUpdatedAt.entries) {
+        if (entry.key is String && entry.value is int) {
+          _listUpdatedAt[entry.key as String] = DateTime.fromMicrosecondsSinceEpoch(entry.value as int);
         }
       }
     }
@@ -845,6 +857,10 @@ class ShoppingProvider extends ChangeNotifier {
         'list_created_at',
         _listCreatedAt.map((key, value) => MapEntry(key, value.millisecondsSinceEpoch)),
       );
+      await _box!.put(
+        'list_updated_at',
+        _listUpdatedAt.map((key, value) => MapEntry(key, value.microsecondsSinceEpoch)),
+      );
       await _box!.put('has_manual_list_order', _hasManualListOrder);
       await _box!.put('shopping_list_ids', _listIds);
       await _box!.put('deleted_lists', _deletedLists.map((key, value) => MapEntry(key, value.millisecondsSinceEpoch)));
@@ -891,9 +907,9 @@ class ShoppingProvider extends ChangeNotifier {
       if (revision == _persistenceRevision && !_isOfflineMode && _currentUid == uid) {
         _setSyncStatus(ShoppingSyncStatus.synced, syncedAt: DateTime.now());
       }
-    } catch (_) {
+    } catch (error) {
       if (revision == _persistenceRevision && !_isOfflineMode && _currentUid == uid) {
-        _setSyncStatus(ShoppingSyncStatus.error);
+        _setSyncStatus(ShoppingSyncStatus.error, errorCode: error is FirebaseException ? error.code : null);
       }
     }
   }
@@ -1263,6 +1279,7 @@ class ShoppingProvider extends ChangeNotifier {
 
     _shoppingLists.clear();
     _listCategories.clear();
+    _listUpdatedAt.clear();
     _sharedListIds.clear();
     _sharedListOwners.clear();
     _sharedListMembers.clear();
@@ -1589,9 +1606,9 @@ class ShoppingProvider extends ChangeNotifier {
       } else if (_isOfflineMode) {
         _setSyncStatus(ShoppingSyncStatus.offline);
       }
-    } catch (_) {
+    } catch (error) {
       if (!_isOfflineMode) {
-        _setSyncStatus(ShoppingSyncStatus.error);
+        _setSyncStatus(ShoppingSyncStatus.error, errorCode: error is FirebaseException ? error.code : null);
       }
     }
   }

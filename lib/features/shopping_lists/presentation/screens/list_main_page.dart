@@ -44,88 +44,104 @@ class ProductSearchPanel extends StatelessWidget {
       builder: (context, child) {
         if (!focusNode.hasFocus) return const SizedBox.shrink();
         final query = controller.text.trim().toLowerCase();
-        final results = query.isEmpty
-            ? <(Product, ProductAdd)>[]
-            : [
-                for (final product in shoppingProvider.activeProductsForList(listName))
-                  if (product.name.trim().toLowerCase().startsWith(query)) (product, ProductAdd.active),
-                for (final product in shoppingProvider.frequentProductsForList(listName))
-                  if (product.name.trim().toLowerCase().startsWith(query)) (product, ProductAdd.frequent),
-              ];
+        if (query.isEmpty) return const SizedBox.shrink();
+        final results = [
+          for (final product in shoppingProvider.activeProductsForList(listName))
+            if (product.name.trim().toLowerCase().startsWith(query)) (product, ProductAdd.active),
+          for (final product in shoppingProvider.frequentProductsForList(listName))
+            if (product.name.trim().toLowerCase().startsWith(query)) (product, ProductAdd.frequent),
+        ];
         final availableHeight =
             MediaQuery.sizeOf(context).height -
             MediaQuery.paddingOf(context).top -
             MediaQuery.viewInsetsOf(context).bottom -
             kToolbarHeight -
             90;
+        const columns = 3;
+        const rowSpacing = 8.0;
+        const crossSpacing = 8.0;
+        const overlap = 15.0;
+        const topBorder = 15.0;
+        const sideBorder = 4.0;
+        const gridPadding = EdgeInsets.fromLTRB(8, 8, 8, 18);
+        final rows = (results.length + columns - 1) ~/ columns;
         final categories = shoppingProvider.categoriesForList(listName);
         final isShared = shoppingProvider.isSharedList(listName);
 
         return TextFieldTapRegion(
-          child: SizedBox(
-            height: availableHeight.clamp(0.0, 260.0),
-            width: double.infinity,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  bottom: -15,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: themeProvider.surface,
-                      borderRadius: const BorderRadius.only(
-                        topLeft: Radius.circular(20),
-                        topRight: Radius.circular(20),
-                      ),
-                      border: Border(
-                        top: BorderSide(color: themeProvider.borderColor, width: 15),
-                        left: BorderSide(color: themeProvider.borderColor, width: 4),
-                        right: BorderSide(color: themeProvider.borderColor, width: 4),
-                      ),
-                      boxShadow: [BoxShadow(color: themeProvider.cardShadowColor, blurRadius: 10, spreadRadius: 2)],
-                    ),
-                    child: results.isEmpty
-                        ? query.isEmpty
-                              ? const SizedBox.shrink()
-                              : Center(
-                                  child: Text('Sin resultados', style: TextStyle(color: themeProvider.textMutedColor)),
-                                )
-                        : GridView.builder(
-                            padding: const EdgeInsets.fromLTRB(8, 8, 8, 18),
-                            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: 120,
-                              mainAxisExtent: 110,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                            ),
-                            itemCount: results.length,
-                            itemBuilder: (context, index) {
-                              final (product, location) = results[index];
-                              final category = product.getCategory(isShared: isShared);
-                              return ProductBubble(
-                                key: ValueKey('search-${product.id}-${location.name}'),
-                                label: product.name,
-                                amount: product.amount,
-                                icon: product.icon,
-                                productAdd: location,
-                                categoryColor: location == ProductAdd.active
-                                    ? shoppingProvider.customCategoryColor(listName, category) ??
-                                          themeProvider.getCategoryColor(category, categories)
-                                    : null,
-                                onTap: location == ProductAdd.active
-                                    ? () => shoppingProvider.moveActiveProductToFrequent(listName, product.id)
-                                    : () => shoppingProvider.moveFrequentProductToActive(listName, product.id),
-                                onLongPress: () => onEdit(product),
-                              );
-                            },
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final rowHeight =
+                  ((constraints.maxWidth - 2 * sideBorder - gridPadding.horizontal - (columns - 1) * crossSpacing) /
+                          columns)
+                      .clamp(0.0, double.infinity);
+              final contentHeight = rows == 0
+                  ? 72.0
+                  : topBorder + gridPadding.vertical + rows * rowHeight + (rows - 1) * rowSpacing - overlap;
+              return SizedBox(
+                height: contentHeight.clamp(0.0, availableHeight.clamp(0.0, 260.0)),
+                width: double.infinity,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      bottom: -overlap,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: themeProvider.surface,
+                          borderRadius: const BorderRadius.only(
+                            topLeft: Radius.circular(20),
+                            topRight: Radius.circular(20),
                           ),
-                  ),
+                          border: Border(
+                            top: BorderSide(color: themeProvider.borderColor, width: topBorder),
+                            left: BorderSide(color: themeProvider.borderColor, width: sideBorder),
+                            right: BorderSide(color: themeProvider.borderColor, width: sideBorder),
+                          ),
+                          boxShadow: [BoxShadow(color: themeProvider.cardShadowColor, blurRadius: 10, spreadRadius: 2)],
+                        ),
+                        child: results.isEmpty
+                            ? Center(
+                                child: Text('Sin resultados', style: TextStyle(color: themeProvider.textMutedColor)),
+                              )
+                            : GridView.builder(
+                                padding: gridPadding,
+                                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: columns,
+                                  childAspectRatio: 1,
+                                  mainAxisSpacing: rowSpacing,
+                                  crossAxisSpacing: crossSpacing,
+                                ),
+                                itemCount: results.length,
+                                itemBuilder: (context, index) {
+                                  final (product, location) = results[index];
+                                  final category = product.getCategory(isShared: isShared);
+                                  return ProductBubble(
+                                    key: ValueKey('search-${product.id}-${location.name}'),
+                                    label: product.name,
+                                    amount: product.amount,
+                                    icon: product.icon,
+                                    productAdd: location,
+                                    categoryColor: location == ProductAdd.active
+                                        ? shoppingProvider.customCategoryColor(listName, category) ??
+                                              themeProvider.getCategoryColor(category, categories)
+                                        : null,
+                                    onTap: location == ProductAdd.active
+                                        ? () => shoppingProvider.moveActiveProductToFrequent(listName, product.id)
+                                        : () => shoppingProvider.moveFrequentProductToActive(listName, product.id),
+                                    onLongPress: () => onEdit(product),
+                                  );
+                                },
+                              ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
         );
       },
@@ -147,6 +163,68 @@ class ProductSearchDismissBarrier extends StatelessWidget {
               child: ModalBarrier(color: Colors.black54, dismissible: true, onDismiss: focusNode.unfocus),
             )
           : const SizedBox.shrink(),
+    );
+  }
+}
+
+class ProductSearchBackHandler extends StatefulWidget {
+  const ProductSearchBackHandler({super.key, required this.focusNode, required this.onLeave, required this.child});
+
+  final FocusNode focusNode;
+  final VoidCallback onLeave;
+  final Widget child;
+
+  @override
+  State<ProductSearchBackHandler> createState() => _ProductSearchBackHandlerState();
+}
+
+class _ProductSearchBackHandlerState extends State<ProductSearchBackHandler> with WidgetsBindingObserver {
+  bool _keyboardWasVisible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keyboardWasVisible = View.of(context).viewInsets.bottom > 0;
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final keyboardVisible = View.of(context).viewInsets.bottom > 0;
+    if (_keyboardWasVisible &&
+        !keyboardVisible &&
+        widget.focusNode.hasFocus &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      widget.focusNode.unfocus();
+    }
+    _keyboardWasVisible = keyboardVisible;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (widget.focusNode.hasFocus) {
+          widget.focusNode.unfocus();
+        } else {
+          widget.onLeave();
+        }
+      },
+      child: widget.child,
     );
   }
 }
@@ -372,11 +450,9 @@ class _ListMainPageState extends State<ListMainPage> {
     final viewInsetsBottom = MediaQuery.of(context).viewInsets.bottom;
     final isKeyboardOpen = viewInsetsBottom > 0;
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leaveList();
-      },
+    return ProductSearchBackHandler(
+      focusNode: focusNode,
+      onLeave: _leaveList,
       child: Scaffold(
         resizeToAvoidBottomInset: false,
         extendBody: _selectedIndex == 0,

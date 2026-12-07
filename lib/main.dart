@@ -36,12 +36,14 @@ Future<void> main() async {
 
   // 3. Inicializar el estado guardado de la sesión en Hive
   await sessionProvider.init();
+  final firebaseUser = await FirebaseAuth.instance.authStateChanges().first;
+  await sessionProvider.reconcileFirebaseSession(firebaseUser?.uid);
 
   // --- CORRECCIÓN CLAVE TRAS REINSTALACIÓN ---
   // Si en Hive NO hay una sesión activa registrada pero Firebase Auth conserva un usuario en el Keychain/KeyStore,
   // forzamos el cierre de sesión en Firebase para empezar totalmente limpios desde LoginPage.
   if (!sessionProvider.hasActiveSession) {
-    if (FirebaseAuth.instance.currentUser != null) {
+    if (firebaseUser != null) {
       await FirebaseAuth.instance.signOut();
     }
   }
@@ -57,7 +59,7 @@ Future<void> main() async {
   if (sessionProvider.hasActiveSession) {
     // Si la sesión era Online, sincronizamos las listas
     if (!sessionProvider.isOffline && sessionProvider.uid != null) {
-      await shoppingProvider.switchUserEnvironment(isOffline: false);
+      await shoppingProvider.refreshFromCloud();
     }
 
     initialScreen = const ListManager();

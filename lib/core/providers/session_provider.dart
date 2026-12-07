@@ -73,6 +73,22 @@ class SessionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> reconcileFirebaseSession(String? firebaseUid) async {
+    if (!_hasActiveSession || _isOffline) return;
+    if (_isLoggedIn && _uid != null && _uid!.isNotEmpty && _uid == firebaseUid) return;
+
+    _uid = null;
+    _email = '';
+    _isOffline = true;
+    _isLoggedIn = false;
+    _hasActiveSession = false;
+    _lastRoute = 'login';
+    _lastListName = null;
+    _displayName = _box?.get('offlineDisplayName', defaultValue: 'Shopping Hero') as String? ?? 'Shopping Hero';
+    await _saveSessionToStorage();
+    notifyListeners();
+  }
+
   Future<void> _ensureInitialized() async {
     if (_box == null) {
       await init();

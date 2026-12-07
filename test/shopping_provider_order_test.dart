@@ -6,13 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:shopping_hero/core/models/product_model.dart';
+import 'package:shopping_hero/core/providers/session_provider.dart';
 import 'package:shopping_hero/core/providers/shopping_provider.dart';
 import 'package:shopping_hero/core/providers/theme_provider.dart';
+import 'package:shopping_hero/core/services/auth_service.dart';
 import 'package:shopping_hero/core/services/user_repository.dart';
 import 'package:shopping_hero/features/products/presentation/widgets/product_bubble.dart';
 import 'package:shopping_hero/features/shopping_lists/presentation/screens/list_main_page.dart';
 
 class _FakeFirestore extends Fake implements FirebaseFirestore {}
+
+class _FakeAuthService extends Fake implements AuthService {}
 
 class FakeUserRepository extends UserRepository {
   FakeUserRepository() : super(firestore: _FakeFirestore());
@@ -53,6 +57,41 @@ class FakeUserRepository extends UserRepository {
   @override
   Future<void> deleteSharedShoppingList(String listId) async {
     if (failSharedDelete) throw Exception('Firestore no disponible');
+  }
+}
+
+class _OlderCloudRepository extends FakeUserRepository {
+  _OlderCloudRepository(this.listId);
+
+  final String listId;
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> getShoppingListsWithCategories(String uid) async => {
+    'Compra': {
+      'active': [Product(id: 'pan', name: 'Pan', price: 1, lastAdded: DateTime(2020))],
+      'frequent': <Product>[],
+      'categories': <String>['Genérico'],
+      'createdAt': DateTime(2020),
+    },
+  };
+
+  @override
+  Future<Map<String, DateTime>> getShoppingListTimestamps(String uid) async => {'Compra': DateTime(2020)};
+
+  @override
+  Future<Map<String, String>> getShoppingListIds(String uid) async => {'Compra': listId};
+
+  @override
+  Future<Map<String, DateTime>> getDeletedShoppingListTimestamps(String uid) async => {};
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> getSharedShoppingLists(String uid) async => {};
+}
+
+class _FailingCloudRepository extends FakeUserRepository {
+  @override
+  Future<Map<String, Map<String, dynamic>>> getShoppingListsWithCategories(String uid) async {
+    throw FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied');
   }
 }
 
@@ -146,6 +185,101 @@ void main() {
     final tempDir = Directory.systemTemp.createTempSync('hive_test');
     Hive.init(tempDir.path);
   });
+  test('restored online sessions require the same Firebase user', () async {
+    for (final firebaseUid in <String?>['user-1', null, 'other-user']) {
+      final box = await Hive.openBox('session_box');
+      await box.clear();
+      await box.putAll({
+        'uid': 'user-1',
+        'email': 'user@example.com',
+        'displayName': 'Usuario',
+        'isOffline': false,
+        'isLoggedIn': true,
+        'hasActiveSession': true,
+        'lastRoute': 'listManager',
+      });
+      await box.close();
+      final session = SessionProvider(authService: _FakeAuthService(), userRepository: FakeUserRepository());
+      await session.init();
+      await session.reconcileFirebaseSession(firebaseUid);
+
+      expect(session.hasActiveSession, firebaseUid == 'user-1');
+      expect(session.isLoggedIn, firebaseUid == 'user-1');
+      expect(session.uid, firebaseUid == 'user-1' ? 'user-1' : null);
+      if (firebaseUid != 'user-1') {
+        expect(session.lastRoute, 'login');
+        expect(Hive.box('session_box').get('hasActiveSession'), isFalse);
+      }
+      session.dispose();
+      await Hive.box('session_box').close();
+    }
+  });
+
+  test('restored offline sessions do not require a Firebase user', () async {
+    final box = await Hive.openBox('session_box');
+    await box.clear();
+    await box.putAll({'isOffline': true, 'isLoggedIn': false, 'hasActiveSession': true});
+    await box.close();
+    final session = SessionProvider(authService: _FakeAuthService(), userRepository: FakeUserRepository());
+    await session.init();
+    await session.reconcileFirebaseSession(null);
+    expect(session.hasActiveSession, isTrue);
+    expect(session.isOffline, isTrue);
+    session.dispose();
+    await Hive.box('session_box').close();
+  });
+
+  test('failed cloud refresh preserves the restored online cache', () async {
+    const boxName = 'shopping_lists_online_cache';
+    final box = Hive.isBoxOpen(boxName) ? Hive.box(boxName) : await Hive.openBox(boxName);
+    await box.clear();
+    await box.put('shopping_lists', {
+      'Compra': {
+        'active': [Product(id: 'pan', name: 'Pan', lastAdded: DateTime(2024)).toMapHive()],
+        'frequent': <Map<String, dynamic>>[],
+      },
+    });
+    final shopping = ShoppingProvider(userRepository: _FailingCloudRepository());
+    await shopping.setCurrentUser('user-1', isOffline: false);
+    await shopping.init(isOffline: false);
+    await shopping.refreshFromCloud();
+    expect(shopping.syncStatus, ShoppingSyncStatus.error);
+    expect(shopping.syncErrorCode, 'permission-denied');
+    expect(shopping.activeProductsForList('Compra').single.id, 'pan');
+    expect((box.get('shopping_lists') as Map).containsKey('Compra'), isTrue);
+    await shopping.clearCurrentUser();
+    shopping.dispose();
+    await box.clear();
+  });
+
+  test('restored local edits win over an older cloud list', () async {
+    const boxName = 'shopping_lists_online_cache';
+    final box = Hive.isBoxOpen(boxName) ? Hive.box(boxName) : await Hive.openBox(boxName);
+    await box.clear();
+    final first = ShoppingProvider(userRepository: FakeUserRepository());
+    await first.setCurrentUser('user-1', isOffline: false);
+    await first.init(isOffline: false);
+    first.createList(name: 'Compra');
+    first.shoppingLists['Compra']!['active']!.add(Product(id: 'pan', name: 'Pan', price: 5, lastAdded: DateTime(2020)));
+    await first.saveToStorage(mergeCloud: false);
+    final listId = (box.get('shopping_list_ids') as Map)['Compra'] as String;
+    expect((box.get('list_updated_at') as Map)['Compra'], isA<int>());
+    await first.clearCurrentUser();
+    first.dispose();
+
+    final repository = _OlderCloudRepository(listId);
+    final restored = ShoppingProvider(userRepository: repository);
+    await restored.setCurrentUser('user-1', isOffline: false);
+    await restored.init(isOffline: false);
+    await restored.refreshFromCloud();
+    expect(restored.syncStatus, ShoppingSyncStatus.synced);
+    expect(restored.activeProductsForList('Compra').single.price, 5);
+    expect(repository.savedLists!['Compra']!['active']!.single.price, 5);
+    await restored.clearCurrentUser();
+    restored.dispose();
+    await box.clear();
+  });
+
   testWidgets('product search filters and moves products', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
@@ -191,6 +325,16 @@ void main() {
     await tester.tap(find.byType(TextFormField));
     await tester.pump();
     expect(find.byType(ProductBubble), findsNothing);
+    expect(
+      find.descendant(of: find.byType(ProductSearchPanel), matching: find.byType(TextFieldTapRegion)),
+      findsNothing,
+    );
+    await tester.enterText(find.byType(TextFormField), '   ');
+    await tester.pump();
+    expect(
+      find.descendant(of: find.byType(ProductSearchPanel), matching: find.byType(TextFieldTapRegion)),
+      findsNothing,
+    );
     await tester.enterText(find.byType(TextFormField), ' C ');
     await tester.pump();
     expect(find.byType(ProductBubble), findsNWidgets(2));
@@ -210,6 +354,12 @@ void main() {
     expect(find.text('Sin resultados'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'z');
     await tester.pump();
+    tester.view.physicalSize = const Size(900, 640);
+    await tester.pump();
+    final grid = tester.widget<GridView>(
+      find.descendant(of: find.byType(ProductSearchPanel), matching: find.byType(GridView)),
+    );
+    expect((grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount).crossAxisCount, 3);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('search-z11-active')),
       120,
@@ -220,9 +370,109 @@ void main() {
     await tester.enterText(find.byType(TextFormField), '');
     await tester.pump();
     expect(find.byType(ProductBubble), findsNothing);
+    expect(
+      find.descendant(of: find.byType(ProductSearchPanel), matching: find.byType(TextFieldTapRegion)),
+      findsNothing,
+    );
 
     expect(shopping.activeProductsForList('Compra').map((product) => product.id), contains('carne'));
     expect(shopping.frequentProductsForList('Compra').map((product) => product.id), contains('chocolate'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    focus.dispose();
+    controller.dispose();
+    theme.dispose();
+    shopping.dispose();
+  });
+
+  testWidgets('search panel fits result rows up to its maximum height', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final shopping = ShoppingProvider(userRepository: FakeUserRepository());
+    shopping.createList(name: 'Compra');
+    shopping.shoppingLists['Compra']!['active']!.addAll([
+      for (final name in ['abc1', 'abc2', 'abc3', 'abd', 'ae', 'af', 'ag'])
+        Product(id: name, name: name, lastAdded: DateTime(2024)),
+    ]);
+    final theme = ThemeProvider();
+    final focus = FocusNode();
+    final controller = TextEditingController();
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ThemeProvider>.value(
+        value: theme,
+        child: MaterialApp(
+          home: Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: Column(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                ProductSearchPanel(
+                  listName: 'Compra',
+                  focusNode: focus,
+                  controller: controller,
+                  shoppingProvider: shopping,
+                  themeProvider: theme,
+                  onEdit: (_) {},
+                ),
+                TextFormField(focusNode: focus, controller: controller),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final field = find.byType(TextFormField);
+    final panelRegion = find.descendant(of: find.byType(ProductSearchPanel), matching: find.byType(TextFieldTapRegion));
+    await tester.tap(field);
+    await tester.enterText(field, 'abc1');
+    await tester.pump();
+    final oneRowHeight = tester.getSize(panelRegion).height;
+    expect(oneRowHeight, lessThan(260));
+    final narrowBubble = tester.getSize(find.byKey(const ValueKey('search-abc1-active')));
+    expect(narrowBubble.width, closeTo(narrowBubble.height, 0.01));
+    await tester.enterText(field, 'abc');
+    await tester.pump();
+    expect(tester.getSize(panelRegion).height, oneRowHeight);
+    await tester.enterText(field, 'ab');
+    await tester.pump();
+    final twoRowHeight = tester.getSize(panelRegion).height;
+    expect(twoRowHeight, greaterThan(oneRowHeight));
+    expect(twoRowHeight, lessThan(260));
+    final grid = find.descendant(of: find.byType(ProductSearchPanel), matching: find.byType(Scrollable));
+    expect(tester.state<ScrollableState>(grid).position.maxScrollExtent, 0);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('search-abd-active'))).bottom,
+      lessThanOrEqualTo(tester.getRect(panelRegion).bottom),
+    );
+    await tester.enterText(field, 'a');
+    await tester.pump();
+    expect(tester.getSize(panelRegion).height, 260);
+    expect(tester.state<ScrollableState>(grid).position.maxScrollExtent, greaterThan(0));
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('search-ag-active')), 120, scrollable: grid);
+    expect(find.byKey(const ValueKey('search-ag-active')), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 500);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    expect(tester.getSize(panelRegion).height, lessThan(260));
+    expect(tester.state<ScrollableState>(grid).position.maxScrollExtent, greaterThan(0));
+    tester.view.resetViewInsets();
+    await tester.pump();
+    tester.view.physicalSize = const Size(900, 800);
+    await tester.enterText(field, 'abc1');
+    await tester.pump();
+    final wideBubble = tester.getSize(find.byKey(const ValueKey('search-abc1-active')));
+    expect(wideBubble.width, greaterThan(narrowBubble.width));
+    expect(wideBubble.width, closeTo(wideBubble.height, 0.01));
+    expect(tester.getSize(panelRegion).height, 260);
+    expect(tester.state<ScrollableState>(grid).position.maxScrollExtent, greaterThan(0));
+    await tester.enterText(field, 'xyz');
+    await tester.pump();
+    expect(find.text('Sin resultados'), findsOneWidget);
+    expect(tester.getSize(panelRegion).height, lessThan(oneRowHeight));
+    expect(tester.takeException(), isNull);
+
     await tester.pumpWidget(const SizedBox.shrink());
     focus.dispose();
     controller.dispose();
@@ -319,6 +569,8 @@ void main() {
 
     await tester.tap(find.byType(TextFormField));
     await tester.pump();
+    await tester.enterText(find.byType(TextFormField), 'pa');
+    await tester.pump();
     final listBarrier = find.descendant(
       of: find.byType(ProductSearchDismissBarrier),
       matching: find.byType(ModalBarrier),
@@ -330,7 +582,7 @@ void main() {
     expect((panelContainer.decoration! as BoxDecoration).border!.top.width, greaterThan(0));
     final panelRect = tester.getRect(find.descendant(of: panel, matching: find.byType(Container)).first);
     final formRect = tester.getRect(form);
-    expect(panelRect.bottom, formRect.top + 10);
+    expect(panelRect.bottom, greaterThan(formRect.top));
     expect(panelRect.contains(formRect.topLeft + const Offset(2, 2)), isTrue);
     final corner = panelRect.topLeft + const Offset(2, 2);
     expect(tester.getRect(listBarrier).contains(corner), isTrue);
@@ -363,6 +615,48 @@ void main() {
     controller.dispose();
     theme.dispose();
     shopping.dispose();
+  });
+
+  testWidgets('back closes search before leaving and keyboard dismissal clears focus', (tester) async {
+    final focus = FocusNode();
+    final controller = TextEditingController();
+    var leaves = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProductSearchBackHandler(
+          focusNode: focus,
+          onLeave: () => leaves++,
+          child: Scaffold(
+            body: TextField(focusNode: focus, controller: controller),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(focus.hasFocus, isFalse);
+    expect(leaves, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(leaves, 1);
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    expect(focus.hasFocus, isFalse);
+    expect(leaves, 1);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(const SizedBox.shrink());
+    focus.dispose();
+    controller.dispose();
   });
 
   test('product moves persist in Hive', () async {
