@@ -277,6 +277,7 @@ class _ListMainPageState extends State<ListMainPage> {
   void initState() {
     super.initState();
     context.read<SessionProvider>().setLastRoute(route: 'listMain', listName: widget.listName);
+    focusNode.addListener(_clearInputOnDismiss);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<ShoppingProvider>().syncNow();
@@ -325,6 +326,12 @@ class _ListMainPageState extends State<ListMainPage> {
     _productNameController.dispose();
     focusNode.dispose();
     super.dispose();
+  }
+
+  void _clearInputOnDismiss() {
+    // Si hay otra ruta encima (el editor de un resultado), la búsqueda se conserva.
+    if (!mounted || focusNode.hasFocus || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _productNameController.clear();
   }
 
   void _checkIfListDeleted() {
@@ -705,20 +712,26 @@ class _ListMainPageState extends State<ListMainPage> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            ElevatedButton(
-                              onPressed: () => _addProduct(shoppingProvider),
-                              style: ElevatedButton.styleFrom(elevation: 3),
-                              child: Center(
-                                heightFactor: 0.9,
-                                widthFactor: 0,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 4.5),
-                                  child: Text(
-                                    '+',
-                                    style: TextStyle(
-                                      fontSize: 32,
-                                      fontWeight: FontWeight.w900,
-                                      color: themeProvider.primaryColor,
+                            // Dentro de la región del campo para que no se vacíe antes de añadir.
+                            TextFieldTapRegion(
+                              child: ElevatedButton(
+                                onPressed: () {
+                                  _addProduct(shoppingProvider);
+                                  focusNode.unfocus();
+                                },
+                                style: ElevatedButton.styleFrom(elevation: 3),
+                                child: Center(
+                                  heightFactor: 0.9,
+                                  widthFactor: 0,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(bottom: 4.5),
+                                    child: Text(
+                                      '+',
+                                      style: TextStyle(
+                                        fontSize: 32,
+                                        fontWeight: FontWeight.w900,
+                                        color: themeProvider.primaryColor,
+                                      ),
                                     ),
                                   ),
                                 ),
