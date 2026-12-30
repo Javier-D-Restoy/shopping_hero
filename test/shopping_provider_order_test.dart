@@ -62,6 +62,25 @@ class FakeUserRepository extends UserRepository {
   }
 }
 
+class _SlowSaveRepository extends FakeUserRepository {
+  final gate = Completer<void>();
+  int saves = 0;
+
+  @override
+  Future<void> saveShoppingLists({
+    required String uid,
+    required Map<String, Map<String, List<Product>>> shoppingLists,
+    Map<String, List<String>>? listCategories,
+    Map<String, DateTime>? listUpdatedAt,
+    Map<String, String>? listIds,
+    Map<String, String>? canonicalListNames,
+    Map<String, DateTime>? listCreatedAt,
+    Map<String, DateTime>? deletedLists,
+  }) async {
+    if (++saves == 1) await gate.future;
+  }
+}
+
 class _OlderCloudRepository extends FakeUserRepository {
   _OlderCloudRepository(this.listId);
 
@@ -773,6 +792,24 @@ void main() {
     expect((storedList['frequent'] as List).map((product) => product['id']), contains('chocolate'));
     shopping.dispose();
     await box.clear();
+  });
+
+  test('a save waits for the one running in the background', () async {
+    final repository = _SlowSaveRepository();
+    final shopping = ShoppingProvider(userRepository: repository);
+    await shopping.init(isOffline: false);
+    await shopping.setCurrentUser('user', isOffline: false);
+
+    final background = shopping.saveToStorage(mergeCloud: false);
+    final next = shopping.saveToStorage(mergeCloud: false);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(repository.saves, 1);
+
+    repository.gate.complete();
+    await Future.wait([background, next]);
+    expect(repository.saves, 2);
+    await shopping.clearCurrentUser();
+    shopping.dispose();
   });
 
   test('product moves are included in the Firestore save', () async {

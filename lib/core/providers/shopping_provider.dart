@@ -42,6 +42,7 @@ class ShoppingProvider extends ChangeNotifier {
   Timer? _pendingFirestoreTimer;
   Future<void> _pendingHiveWrite = Future<void>.value();
   Future<void> _pendingCloudSave = Future<void>.value();
+  Future<void> _pendingFullSave = Future<void>.value();
   int _persistenceRevision = 0;
 
   ShoppingSyncStatus _syncStatus = ShoppingSyncStatus.offline;
@@ -744,6 +745,7 @@ class ShoppingProvider extends ChangeNotifier {
     _persistenceRevision++;
     _pendingFirestoreTimer?.cancel();
     _pendingFirestoreTimer = null;
+    await _pendingFullSave;
     await _pendingCloudSave;
     await _pendingHiveWrite;
     await _cancelSharedListListeners();
@@ -805,7 +807,7 @@ class ShoppingProvider extends ChangeNotifier {
   }
 
   /// Método central de persistencia: guarda en Hive INMEDIATAMENTE
-  /// y programa la subida a Firestore tras 5 segundos de inactividad.
+  /// y programa la subida a Firestore tras 10 segundos de inactividad.
   void _persistState() {
     final revision = ++_persistenceRevision;
     _pendingHiveWrite = _pendingHiveWrite.then((_) => _persistHiveCache());
@@ -878,13 +880,13 @@ class ShoppingProvider extends ChangeNotifier {
     }
   }
 
-  /// Maneja el temporizador de 5s para Firestore.
+  /// Maneja el temporizador de 10s para Firestore.
   void _scheduleFirestoreSave(int revision) {
     _pendingFirestoreTimer?.cancel();
     _pendingFirestoreTimer = null;
     if (_isOfflineMode || _currentUid == null || _currentUid!.isEmpty) return;
 
-    _pendingFirestoreTimer = Timer(const Duration(seconds: 5), () {
+    _pendingFirestoreTimer = Timer(const Duration(seconds: 10), () {
       _pendingFirestoreTimer = null;
       _pendingCloudSave = _syncPendingChanges(revision);
       unawaited(_pendingCloudSave);
@@ -1061,8 +1063,8 @@ class ShoppingProvider extends ChangeNotifier {
 
     final now = DateTime.now();
     final lastSync = _lastAutomaticSharedSync;
-    if (lastSync != null && now.difference(lastSync) < const Duration(seconds: 5)) {
-      _automaticSharedSyncTimer ??= Timer(const Duration(seconds: 5), _runAutomaticSharedSync);
+    if (lastSync != null && now.difference(lastSync) < const Duration(seconds: 10)) {
+      _automaticSharedSyncTimer ??= Timer(const Duration(seconds: 10), _runAutomaticSharedSync);
       return;
     }
 
@@ -1116,8 +1118,8 @@ class ShoppingProvider extends ChangeNotifier {
 
     final now = DateTime.now();
     final lastSync = _lastAutomaticSharedSync;
-    if (lastSync != null && now.difference(lastSync) < const Duration(seconds: 5)) {
-      _automaticSharedSyncTimer = Timer(const Duration(seconds: 5), _runAutomaticSharedSync);
+    if (lastSync != null && now.difference(lastSync) < const Duration(seconds: 10)) {
+      _automaticSharedSyncTimer = Timer(const Duration(seconds: 10), _runAutomaticSharedSync);
       return;
     }
 
@@ -1264,6 +1266,7 @@ class ShoppingProvider extends ChangeNotifier {
     _persistenceRevision++;
     _pendingFirestoreTimer?.cancel();
     _pendingFirestoreTimer = null;
+    await _pendingFullSave;
     await _pendingCloudSave;
     await _pendingHiveWrite;
     await _cancelSharedListListeners();
@@ -1305,11 +1308,18 @@ class ShoppingProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> saveToStorage({bool mergeCloud = true}) async {
+  Future<void> saveToStorage({bool mergeCloud = true}) {
     _persistenceRevision++;
     _pendingFirestoreTimer?.cancel();
     _pendingFirestoreTimer = null;
 
+    // En serie: un guardado en segundo plano no debe solaparse con la sincronización siguiente.
+    final save = _pendingFullSave.then((_) => _performSave(mergeCloud: mergeCloud));
+    _pendingFullSave = save.catchError((Object _) {});
+    return save;
+  }
+
+  Future<void> _performSave({required bool mergeCloud}) async {
     await _pendingCloudSave;
     await _pendingHiveWrite;
     await _ensureInitialized();
@@ -1637,6 +1647,7 @@ class ShoppingProvider extends ChangeNotifier {
     _persistenceRevision++;
     _pendingFirestoreTimer?.cancel();
     _pendingFirestoreTimer = null;
+    await _pendingFullSave;
     await _pendingCloudSave;
     await _pendingHiveWrite;
 

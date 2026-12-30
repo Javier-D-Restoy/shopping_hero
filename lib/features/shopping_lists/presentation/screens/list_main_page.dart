@@ -749,11 +749,10 @@ class _ListMainPageState extends State<ListMainPage> {
     );
   }
 
-  Future<void> _leaveList() async {
+  void _leaveList() {
     if (_isLeaving) return;
     _isLeaving = true;
-    await context.read<ShoppingProvider>().saveToStorage(mergeCloud: false);
-    if (!mounted) return;
+    unawaited(context.read<ShoppingProvider>().saveToStorage(mergeCloud: false));
     Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const ListManager()));
   }
 
