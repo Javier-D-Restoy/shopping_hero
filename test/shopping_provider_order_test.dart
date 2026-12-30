@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:shopping_hero/features/products/presentation/widgets/animated_product_grid.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -281,7 +282,33 @@ void main() {
     await box.clear();
   });
 
-  testWidgets('entry fade survives a rebuild', (tester) async {
+  testWidgets('grid slides moved items and paints earlier positions on top', (tester) async {
+    Widget grid(List<String> ids) => MaterialApp(
+      home: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 300,
+          child: AnimatedProductGrid(spacing: 0, children: [for (final id in ids) SizedBox(key: ValueKey(id))]),
+        ),
+      ),
+    );
+    double left(String id) => tester.getTopLeft(find.byKey(ValueKey(id)).last).dx;
+
+    await tester.pumpWidget(grid(['a', 'b']));
+    await tester.pumpWidget(grid(['b', 'a']));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(left('a'), inExclusiveRange(0, 100));
+    expect(left('b'), inExclusiveRange(0, 100));
+    final stack = tester.widget<Stack>(
+      find.descendant(of: find.byType(AnimatedProductGrid), matching: find.byType(Stack)),
+    );
+    expect(stack.children.last.key, const ValueKey('b'));
+    await tester.pumpAndSettle();
+    expect(left('a'), 100);
+    expect(left('b'), 0);
+  });
+
+  testWidgets('entry fade blinks twice and survives a rebuild', (tester) async {
     final theme = ThemeProvider();
     Widget bubble(bool animate) => ChangeNotifierProvider<ThemeProvider>.value(
       value: theme,
@@ -297,9 +324,12 @@ void main() {
         .value;
 
     await tester.pumpWidget(bubble(true));
-    await tester.pump(const Duration(milliseconds: 100));
+    expect(opacity(), 0);
+    await tester.pump(const Duration(milliseconds: 166));
     await tester.pumpWidget(bubble(false));
-    expect(opacity(), inExclusiveRange(0, 1));
+    expect(opacity(), closeTo(1, 0.05));
+    await tester.pump(const Duration(milliseconds: 167));
+    expect(opacity(), closeTo(0, 0.05));
     await tester.pumpAndSettle();
     expect(opacity(), 1);
     theme.dispose();

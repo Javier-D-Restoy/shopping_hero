@@ -13,6 +13,7 @@ import 'package:shopping_hero/features/auth/presentation/screens/config_page.dar
 import 'package:shopping_hero/features/auth/presentation/screens/notifications_page.dart';
 import 'package:shopping_hero/features/auth/presentation/screens/profile_page.dart';
 import 'package:shopping_hero/features/auth/presentation/screens/sharing_page.dart';
+import 'package:shopping_hero/features/products/presentation/widgets/animated_product_grid.dart';
 import 'package:shopping_hero/features/products/presentation/widgets/product_bubble.dart';
 import 'package:shopping_hero/features/shopping_lists/presentation/screens/list_manager_page.dart';
 import 'package:shopping_hero/shared/widgets/main_bottom_nav.dart';
@@ -907,41 +908,33 @@ class _ListMainPageState extends State<ListMainPage> {
             child: Align(alignment: Alignment.centerRight, child: _buildSortButton(shoppingProvider, themeProvider)),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 6)),
-          SliverGrid.builder(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              crossAxisSpacing: 1,
-              mainAxisSpacing: 1,
-              childAspectRatio: 1,
+          SliverToBoxAdapter(
+            child: AnimatedProductGrid(
+              // Cambiar de orden recrea la cuadrícula, sin desplazamientos.
+              key: ValueKey('active-${shoppingProvider.sortOptionForList(widget.listName).name}'),
+              spacing: 1,
+              children: [
+                for (final product in activeProducts)
+                  ProductBubble(
+                    key: ValueKey('${product.id}-active'),
+                    label: product.name,
+                    amount: product.amount,
+                    icon: product.icon,
+                    productAdd: ProductAdd.active,
+                    categoryColor: _categoryColor(
+                      shoppingProvider,
+                      themeProvider,
+                      product.getCategory(isShared: shoppingProvider.isSharedList(widget.listName)),
+                      shoppingProvider.categoriesForList(widget.listName),
+                    ),
+                    animateOnEntry: _shouldAnimateProduct(product, ProductAdd.active),
+                    isRemoving: shoppingProvider.isRemovingProduct(product.id),
+                    fadeOut: shoppingProvider.isFadingProduct(product.id),
+                    onLongPress: () => _showProductEditor(shoppingProvider, themeProvider, product),
+                    onTap: () => _removeActiveProduct(shoppingProvider, product.id),
+                  ),
+              ],
             ),
-            itemCount: activeProducts.length,
-            itemBuilder: (context, index) {
-              final product = activeProducts[index];
-
-              // 1. Obtener la lista ordenada de categorías y el estado compartido
-              final categories = shoppingProvider.categoriesForList(widget.listName);
-              final isShared = shoppingProvider.isSharedList(widget.listName);
-
-              // 2. Obtener la categoría del producto actual
-              final cat = product.getCategory(isShared: isShared);
-
-              // 3. Asignar el color según el índice
-              final categoryColor = _categoryColor(shoppingProvider, themeProvider, cat, categories);
-
-              return ProductBubble(
-                key: ValueKey('${product.id}-active'),
-                label: product.name,
-                amount: product.amount,
-                icon: product.icon,
-                productAdd: ProductAdd.active,
-                categoryColor: categoryColor,
-                animateOnEntry: _shouldAnimateProduct(product, ProductAdd.active),
-                isRemoving: shoppingProvider.isRemovingProduct(product.id),
-                fadeOut: shoppingProvider.isFadingProduct(product.id),
-                onLongPress: () => _showProductEditor(shoppingProvider, themeProvider, product),
-                onTap: () => _removeActiveProduct(shoppingProvider, product.id),
-              );
-            },
           ),
           if (frequentProducts.isNotEmpty)
             SliverToBoxAdapter(
@@ -1020,29 +1013,26 @@ class _ListMainPageState extends State<ListMainPage> {
               ),
             ),
           if (frequentProducts.isNotEmpty)
-            SliverGrid.builder(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                crossAxisSpacing: 2,
-                mainAxisSpacing: 2,
-                childAspectRatio: 1,
+            SliverToBoxAdapter(
+              child: AnimatedProductGrid(
+                key: ValueKey('frequent-${shoppingProvider.frequentSortOptionForList(widget.listName).name}'),
+                spacing: 2,
+                children: [
+                  for (final product in frequentProducts)
+                    ProductBubble(
+                      key: ValueKey('${product.id}-frequent'),
+                      label: product.name,
+                      amount: product.amount,
+                      icon: product.icon,
+                      productAdd: ProductAdd.frequent,
+                      animateOnEntry: _shouldAnimateProduct(product, ProductAdd.frequent),
+                      isRemoving: shoppingProvider.isRemovingProduct(product.id),
+                      fadeOut: shoppingProvider.isFadingProduct(product.id),
+                      onLongPress: () => _showProductEditor(shoppingProvider, themeProvider, product),
+                      onTap: () => _removeFrequentProduct(shoppingProvider, product.id),
+                    ),
+                ],
               ),
-              itemCount: frequentProducts.length,
-              itemBuilder: (context, index) {
-                final product = frequentProducts[index];
-                return ProductBubble(
-                  key: ValueKey('${product.id}-frequent'),
-                  label: product.name,
-                  amount: product.amount,
-                  icon: product.icon,
-                  productAdd: ProductAdd.frequent,
-                  animateOnEntry: _shouldAnimateProduct(product, ProductAdd.frequent),
-                  isRemoving: shoppingProvider.isRemovingProduct(product.id),
-                  fadeOut: shoppingProvider.isFadingProduct(product.id),
-                  onLongPress: () => _showProductEditor(shoppingProvider, themeProvider, product),
-                  onTap: () => _removeFrequentProduct(shoppingProvider, product.id),
-                );
-              },
             ),
         ],
       ),

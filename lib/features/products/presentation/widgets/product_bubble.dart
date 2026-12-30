@@ -24,6 +24,7 @@ class ProductBubble extends StatefulWidget {
     this.fadeOut = false,
   });
 
+  static const Duration entryDuration = Duration(milliseconds: 500);
   static const Duration fadeDuration = Duration(milliseconds: 200);
 
   final String label;
@@ -42,33 +43,37 @@ class ProductBubble extends StatefulWidget {
   State<ProductBubble> createState() => _ProductBubbleState();
 }
 
-class _ProductBubbleState extends State<ProductBubble> with SingleTickerProviderStateMixin {
+class _ProductBubbleState extends State<ProductBubble> with TickerProviderStateMixin {
   Timer? _longPressTimer;
   bool _longPressTriggered = false;
-  late final AnimationController _fadeController;
+  late final AnimationController _entryController;
+  late final AnimationController _exitController;
   late final Animation<double> _opacity;
 
   @override
   void initState() {
     super.initState();
-    _fadeController = AnimationController(
+    _entryController = AnimationController(
       vsync: this,
-      duration: ProductBubble.fadeDuration,
+      duration: ProductBubble.entryDuration,
       value: widget.animateOnEntry ? 0 : 1,
     );
-    _opacity = _fadeController.drive(CurveTween(curve: Curves.easeIn));
-    if (widget.fadeOut) {
-      _fadeController.reverse();
-    } else if (widget.animateOnEntry) {
-      _fadeController.forward();
-    }
+    _exitController = AnimationController(vsync: this, duration: ProductBubble.fadeDuration, value: 1);
+    final blink = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0, end: 1), weight: 1),
+      TweenSequenceItem(tween: Tween(begin: 1, end: 0), weight: 1),
+      TweenSequenceItem(tween: Tween(begin: 0, end: 1), weight: 1),
+    ]);
+    _opacity = AnimationMin(_entryController.drive(blink), _exitController.drive(CurveTween(curve: Curves.easeIn)));
+    if (widget.animateOnEntry) _entryController.forward();
+    if (widget.fadeOut) _exitController.reverse();
   }
 
   @override
   void didUpdateWidget(ProductBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.isRemoving) _cancelLongPressTimer();
-    if (widget.fadeOut && !oldWidget.fadeOut) _fadeController.reverse();
+    if (widget.fadeOut && !oldWidget.fadeOut) _exitController.reverse();
   }
 
   void _startLongPressTimer() {
@@ -98,7 +103,8 @@ class _ProductBubbleState extends State<ProductBubble> with SingleTickerProvider
   @override
   void dispose() {
     _cancelLongPressTimer();
-    _fadeController.dispose();
+    _entryController.dispose();
+    _exitController.dispose();
     super.dispose();
   }
 
