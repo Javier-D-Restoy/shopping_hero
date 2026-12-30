@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -280,6 +281,58 @@ void main() {
     await box.clear();
   });
 
+  testWidgets('entry fade survives a rebuild', (tester) async {
+    final theme = ThemeProvider();
+    Widget bubble(bool animate) => ChangeNotifierProvider<ThemeProvider>.value(
+      value: theme,
+      child: MaterialApp(
+        home: ProductBubble(label: 'Pan', amount: 1, productAdd: ProductAdd.active, animateOnEntry: animate),
+      ),
+    );
+    double opacity() => tester
+        .widget<FadeTransition>(
+          find.descendant(of: find.byType(ProductBubble), matching: find.byType(FadeTransition)).first,
+        )
+        .opacity
+        .value;
+
+    await tester.pumpWidget(bubble(true));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpWidget(bubble(false));
+    expect(opacity(), inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(opacity(), 1);
+    theme.dispose();
+  });
+
+  testWidgets('removal blocks the product and deletes it after the fade', (tester) async {
+    final shopping = ShoppingProvider(userRepository: FakeUserRepository());
+    shopping.createList(name: 'Compra');
+    shopping.addActiveProductToList('Compra', 'Pan');
+    final id = shopping.activeProductsForList('Compra').single.id;
+    final editorClosed = Completer<void>();
+
+    final removal = shopping.removeProductAnimated(
+      'Compra',
+      id,
+      editorClosed: editorClosed.future,
+      fade: ProductBubble.fadeDuration,
+    );
+    expect(shopping.isRemovingProduct(id), isTrue);
+    expect(shopping.isFadingProduct(id), isFalse);
+    shopping.moveActiveProductToFrequent('Compra', id);
+    expect(shopping.activeProductsForList('Compra').single.id, id);
+
+    editorClosed.complete();
+    await tester.pump();
+    expect(shopping.isFadingProduct(id), isTrue);
+    await tester.pump(ProductBubble.fadeDuration);
+    await removal;
+    expect(shopping.activeProductsForList('Compra'), isEmpty);
+    expect(shopping.isRemovingProduct(id), isFalse);
+    shopping.dispose();
+  });
+
   testWidgets('product search filters and moves products', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
@@ -337,8 +390,14 @@ void main() {
     );
     await tester.enterText(find.byType(TextFormField), ' C ');
     await tester.pump();
-    expect(find.byType(ProductBubble), findsNWidgets(2));
-    expect(find.byKey(const ValueKey('search-leche-active')), findsNothing);
+    expect(find.byType(ProductBubble), findsNWidgets(3));
+    expect(find.byKey(const ValueKey('search-leche-active')), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), ' RN ');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('search-carne-frequent')), findsOneWidget);
+    expect(find.byType(ProductBubble), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), ' C ');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('search-carne-frequent')));
     await tester.pump();
     expect(focus.hasFocus, isTrue);
@@ -349,6 +408,10 @@ void main() {
     await tester.longPress(find.byKey(const ValueKey('search-carne-active')));
     await tester.pump();
     expect(edited?.id, 'carne');
+    await tester.enterText(find.byType(TextFormField), 'LATE');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('search-chocolate-frequent')), findsOneWidget);
+    expect(find.byType(ProductBubble), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'xyz');
     await tester.pump();
     expect(find.text('Sin resultados'), findsOneWidget);

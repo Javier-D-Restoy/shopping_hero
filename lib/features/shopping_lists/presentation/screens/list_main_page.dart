@@ -47,9 +47,9 @@ class ProductSearchPanel extends StatelessWidget {
         if (query.isEmpty) return const SizedBox.shrink();
         final results = [
           for (final product in shoppingProvider.activeProductsForList(listName))
-            if (product.name.trim().toLowerCase().startsWith(query)) (product, ProductAdd.active),
+            if (product.name.trim().toLowerCase().contains(query)) (product, ProductAdd.active),
           for (final product in shoppingProvider.frequentProductsForList(listName))
-            if (product.name.trim().toLowerCase().startsWith(query)) (product, ProductAdd.frequent),
+            if (product.name.trim().toLowerCase().contains(query)) (product, ProductAdd.frequent),
         ];
         final availableHeight =
             MediaQuery.sizeOf(context).height -
@@ -133,6 +133,8 @@ class ProductSearchPanel extends StatelessWidget {
                                         ? () => shoppingProvider.moveActiveProductToFrequent(listName, product.id)
                                         : () => shoppingProvider.moveFrequentProductToActive(listName, product.id),
                                     onLongPress: () => onEdit(product),
+                                    isRemoving: shoppingProvider.isRemovingProduct(product.id),
+                                    fadeOut: shoppingProvider.isFadingProduct(product.id),
                                   );
                                 },
                               ),
@@ -934,6 +936,8 @@ class _ListMainPageState extends State<ListMainPage> {
                 productAdd: ProductAdd.active,
                 categoryColor: categoryColor,
                 animateOnEntry: _shouldAnimateProduct(product, ProductAdd.active),
+                isRemoving: shoppingProvider.isRemovingProduct(product.id),
+                fadeOut: shoppingProvider.isFadingProduct(product.id),
                 onLongPress: () => _showProductEditor(shoppingProvider, themeProvider, product),
                 onTap: () => _removeActiveProduct(shoppingProvider, product.id),
               );
@@ -1033,6 +1037,8 @@ class _ListMainPageState extends State<ListMainPage> {
                   icon: product.icon,
                   productAdd: ProductAdd.frequent,
                   animateOnEntry: _shouldAnimateProduct(product, ProductAdd.frequent),
+                  isRemoving: shoppingProvider.isRemovingProduct(product.id),
+                  fadeOut: shoppingProvider.isFadingProduct(product.id),
                   onLongPress: () => _showProductEditor(shoppingProvider, themeProvider, product),
                   onTap: () => _removeFrequentProduct(shoppingProvider, product.id),
                 );
@@ -1875,7 +1881,15 @@ class _ListMainPageState extends State<ListMainPage> {
 
                                   // Si el usuario confirma la eliminación
                                   if (confirmDelete == true) {
-                                    shoppingProvider.deleteProduct(widget.listName, product.id);
+                                    final sheetRoute = context.mounted ? ModalRoute.of(context) : null;
+                                    unawaited(
+                                      shoppingProvider.removeProductAnimated(
+                                        widget.listName,
+                                        product.id,
+                                        editorClosed: sheetRoute?.completed ?? Future<void>.value(),
+                                        fade: ProductBubble.fadeDuration,
+                                      ),
+                                    );
 
                                     if (context.mounted) {
                                       Navigator.of(context).pop(); // Cierra la hoja inferior (bottom sheet)

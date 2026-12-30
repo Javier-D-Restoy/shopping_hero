@@ -2284,9 +2284,47 @@ class ShoppingProvider extends ChangeNotifier {
 
   // -------------------------------------------- ][ Añadir/Quitar Productos ][ --------------------------------------------- //
 
+  final Set<String> _removingProductIds = {};
+  final Set<String> _fadingProductIds = {};
+
+  bool isRemovingProduct(String productId) => _removingProductIds.contains(productId);
+  bool isFadingProduct(String productId) => _fadingProductIds.contains(productId);
+
+  /// Bloquea el producto, espera a que se cierre el editor y lo borra tras el desvanecimiento.
+  Future<void> removeProductAnimated(
+    String listName,
+    String productId, {
+    required Future<void> editorClosed,
+    required Duration fade,
+  }) async {
+    if (!_removingProductIds.add(productId)) return;
+    notifyListeners();
+    await editorClosed;
+    if (!_removingProductIds.contains(productId)) return;
+    _fadingProductIds.add(productId);
+    notifyListeners();
+    await Future<void>.delayed(fade);
+    _finishRemoval(listName, productId);
+  }
+
+  void _finishRemoval(String listName, String productId) {
+    if (!_removingProductIds.remove(productId)) return;
+    _fadingProductIds.remove(productId);
+    deleteProduct(listName, productId);
+  }
+
   void addActiveProductToList(String listName, String productName, {double? price, String? imageUrl}) {
     final cleanedName = productName.trim();
     if (cleanedName.isEmpty) return;
+
+    // Volver a escribir un producto que se está borrando lo crea de nuevo.
+    final beingRemoved = [
+      ...?_shoppingLists[listName]?['active'],
+      ...?_shoppingLists[listName]?['frequent'],
+    ].where((p) => isRemovingProduct(p.id) && p.name.toLowerCase() == cleanedName.toLowerCase()).toList();
+    for (final product in beingRemoved) {
+      _finishRemoval(listName, product.id);
+    }
 
     if (!_shoppingLists.containsKey(listName)) {
       _shoppingLists[listName] = <String, List<Product>>{'active': <Product>[], 'frequent': <Product>[]};
@@ -2368,7 +2406,7 @@ class ShoppingProvider extends ChangeNotifier {
 
   void moveActiveProductToFrequent(String listName, String productId) {
     final list = _shoppingLists[listName];
-    if (list == null) return;
+    if (list == null || isRemovingProduct(productId)) return;
 
     final activeList = list['active'];
     final frequentList = list['frequent'] ??= <Product>[];
@@ -2387,7 +2425,7 @@ class ShoppingProvider extends ChangeNotifier {
 
   void moveFrequentProductToActive(String listName, String productId) {
     final list = _shoppingLists[listName];
-    if (list == null) return;
+    if (list == null || isRemovingProduct(productId)) return;
 
     final frequentList = list['frequent'];
     final activeList = list['active'] ??= <Product>[];

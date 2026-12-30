@@ -20,7 +20,11 @@ class ProductBubble extends StatefulWidget {
     required this.productAdd,
     this.animateOnEntry = false,
     this.categoryColor,
+    this.isRemoving = false,
+    this.fadeOut = false,
   });
+
+  static const Duration fadeDuration = Duration(milliseconds: 200);
 
   final String label;
   final int amount;
@@ -31,14 +35,41 @@ class ProductBubble extends StatefulWidget {
   final Duration longPressDuration;
   final bool animateOnEntry;
   final Color? categoryColor;
+  final bool isRemoving;
+  final bool fadeOut;
 
   @override
   State<ProductBubble> createState() => _ProductBubbleState();
 }
 
-class _ProductBubbleState extends State<ProductBubble> {
+class _ProductBubbleState extends State<ProductBubble> with SingleTickerProviderStateMixin {
   Timer? _longPressTimer;
   bool _longPressTriggered = false;
+  late final AnimationController _fadeController;
+  late final Animation<double> _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _fadeController = AnimationController(
+      vsync: this,
+      duration: ProductBubble.fadeDuration,
+      value: widget.animateOnEntry ? 0 : 1,
+    );
+    _opacity = _fadeController.drive(CurveTween(curve: Curves.easeIn));
+    if (widget.fadeOut) {
+      _fadeController.reverse();
+    } else if (widget.animateOnEntry) {
+      _fadeController.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(ProductBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isRemoving) _cancelLongPressTimer();
+    if (widget.fadeOut && !oldWidget.fadeOut) _fadeController.reverse();
+  }
 
   void _startLongPressTimer() {
     _longPressTriggered = false;
@@ -67,6 +98,7 @@ class _ProductBubbleState extends State<ProductBubble> {
   @override
   void dispose() {
     _cancelLongPressTimer();
+    _fadeController.dispose();
     super.dispose();
   }
 
@@ -216,14 +248,9 @@ class _ProductBubbleState extends State<ProductBubble> {
       child: bubble,
     );
 
-    if (!widget.animateOnEntry) return interactiveBubble;
-
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeIn,
-      builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
-      child: interactiveBubble,
+    return FadeTransition(
+      opacity: _opacity,
+      child: IgnorePointer(ignoring: widget.isRemoving, child: interactiveBubble),
     );
   }
 }
